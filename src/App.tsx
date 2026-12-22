@@ -4,6 +4,7 @@ import {
   Backpack, ChevronLeft, Dices, Heart, Home, Info, Layers3, Search,
   Settings, Shield, Shuffle, Sparkles, Swords, Target, UserRound, Wrench,
 } from 'lucide-react'
+import { calculateDamage, calculateGearPower } from './lib/calculations'
 import './App.css'
 
 type Item = { id: string; name: string; type: string; sub?: string; special?: string; brand?: string; rarity?: number; icon: string; color: string }
@@ -178,7 +179,7 @@ function Tools() {
 }
 function Simulator() {
   const [loadout,setLoadout]=useState({head:gear[0].name,body:gear[1].name,feet:gear[2].name})
-  const gp=33
+  const gp=calculateGearPower(3,1)
   const saved=useMemo(()=>`アタマ：${loadout.head}\nフク：${loadout.body}\nクツ：${loadout.feet}`,[loadout])
   const save=()=>{const list=JSON.parse(localStorage.getItem('gear-loadouts')||'[]'); localStorage.setItem('gear-loadouts',JSON.stringify([...list,{id:Date.now(),text:saved,gp}].slice(-5))); alert('ギア構成を保存しました')}
   return <><PageHeader title="ギアシミュレーター" subtitle="最大57GPまでの構成を作成" /><div className="sim-grid">
@@ -202,7 +203,8 @@ function Damage() {
   const [hits,setHits]=useState(4)
   const [hp,setHp]=useState(100)
   const damage=28
-  const total=damage*hits
+  const result=calculateDamage(damage,hits,hp)
+  const total=result.damage
   return <><PageHeader title="ダメージ計算" subtitle="サンプル計算式（検証済みデータではありません）" /><div className="damage-layout">
     <section className="panel"><h2>攻撃条件</h2><label>メインウェポン<select value={weapon.id} onChange={e=>setWeapon(weapons.find(w=>w.id===e.target.value)!)}>{weapons.map(w=><option value={w.id} key={w.id}>{w.name}</option>)}</select></label><label>対象HP<input type="range" min="100" max="400" step="10" value={hp} onChange={e=>setHp(+e.target.value)} /><span>{hp} HP</span></label><label>攻撃回数<input type="range" min="1" max="12" value={hits} onChange={e=>setHits(+e.target.value)} /><span>{hits} 回</span></label></section>
     <section className="panel result-panel"><span>合計ダメージ</span><strong>{total}</strong><div className="hp-bar"><i style={{width:`${Math.max(0,100-total/hp*100)}%`}} /></div><p>残りHP：<b>{Math.max(0,hp-total)}</b> / {hp} HP</p><small>サンプル値：28ダメージ × 攻撃回数</small></section>
@@ -211,10 +213,39 @@ function Damage() {
 function MyData() {
   const {favorites}=useFavorites()
   const loadouts=JSON.parse(localStorage.getItem('gear-loadouts')||'[]')
+  const exportBackup=()=>{
+    const keys=['favorites','gear-loadouts','theme']
+    const data=Object.fromEntries(keys.map(key=>[key,localStorage.getItem(key)]))
+    const backup={app:'Splatoon Utility',version:1,exportedAt:new Date().toISOString(),data}
+    const url=URL.createObjectURL(new Blob([JSON.stringify(backup,null,2)],{type:'application/json'}))
+    const anchor=document.createElement('a')
+    anchor.href=url
+    anchor.download='splatoon-utility-backup.json'
+    anchor.click()
+    URL.revokeObjectURL(url)
+  }
+  const restoreBackup=(file:File)=>{
+    const reader=new FileReader()
+    reader.onload=()=>{
+      try{
+        const backup=JSON.parse(String(reader.result))
+        if(backup.app!=='Splatoon Utility'||backup.version!==1||typeof backup.data!=='object'||Array.isArray(backup.data)) throw new Error('形式が不正です')
+        for(const [key,value] of Object.entries(backup.data)){
+          if(typeof value==='string') localStorage.setItem(key,value)
+        }
+        alert('バックアップを復元しました。復元内容を反映するため再読み込みします。')
+        location.reload()
+      }catch{
+        alert('このバックアップは復元できません。ファイルと形式を確認してください。')
+      }
+    }
+    reader.readAsText(file)
+  }
   return <><PageHeader title="マイデータ" subtitle="端末内に保存される情報" /><div className="my-grid">
     <section className="profile-card"><div className="profile-avatar"><UserRound /></div><div><span>プレイヤー名</span><h2>イカしたプレイヤー</h2><p>#0001</p></div></section>
     <section className="stat-card"><Heart /><div><strong>{favorites.length}</strong><span>お気に入り</span></div></section>
     <section className="stat-card"><Backpack /><div><strong>{loadouts.length}</strong><span>保存ギア構成</span></div></section>
+    <section className="panel wide backup-panel"><h2>バックアップ・復元</h2><p className="muted">個人情報が含まれる可能性があります。バックアップファイルは安全に管理してください。</p><div><button className="secondary" onClick={exportBackup}>バックアップを保存</button><label className="secondary file-button">バックアップから復元<input type="file" accept="application/json,.json" onChange={e=>e.target.files?.[0]&&restoreBackup(e.target.files[0])}/></label></div></section>
     <section className="panel wide"><h2>保存済みギア構成</h2>{loadouts.length?<ul className="saved-list">{loadouts.map((v:{id:number;text:string})=><li key={v.id}><Backpack/><pre>{v.text}</pre></li>)}</ul>:<p className="muted">まだ構成が保存されていません。</p>}</section>
   </div></>
 }
