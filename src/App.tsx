@@ -5,6 +5,7 @@ import {
   Settings, Shield, Shuffle, Sparkles, Swords, Target, UserRound, Wrench,
 } from 'lucide-react'
 import { calculateDamage, calculateGearPower } from './lib/calculations'
+import { readJson, validateBackup, writeJson } from './lib/storage'
 import './App.css'
 
 type Item = { id: string; name: string; type: string; sub?: string; special?: string; brand?: string; rarity?: number; icon: string; color: string }
@@ -37,12 +38,10 @@ const specials: Item[] = [
 ]
 
 function useFavorites() {
-  const [favorites, setFavorites] = useState<string[]>(() => {
-    try { return JSON.parse(localStorage.getItem('favorites') || '[]') } catch { return [] }
-  })
+  const [favorites, setFavorites] = useState<string[]>(() => readJson<string[]>('favorites', []))
   const toggle = (id: string) => setFavorites(prev => {
     const next = prev.includes(id) ? prev.filter(v => v !== id) : [...prev, id]
-    localStorage.setItem('favorites', JSON.stringify(next))
+    writeJson('favorites', next)
     return next
   })
   return { favorites, toggle }
@@ -181,7 +180,7 @@ function Simulator() {
   const [loadout,setLoadout]=useState({head:gear[0].name,body:gear[1].name,feet:gear[2].name})
   const gp=calculateGearPower(3,1)
   const saved=useMemo(()=>`アタマ：${loadout.head}\nフク：${loadout.body}\nクツ：${loadout.feet}`,[loadout])
-  const save=()=>{const list=JSON.parse(localStorage.getItem('gear-loadouts')||'[]'); localStorage.setItem('gear-loadouts',JSON.stringify([...list,{id:Date.now(),text:saved,gp}].slice(-5))); alert('ギア構成を保存しました')}
+  const save=()=>{const list=readJson<Array<{id:number;text:string;gp:number}>>('gear-loadouts',[]); const savedOk=writeJson('gear-loadouts',[...list,{id:Date.now(),text:saved,gp}].slice(-5)); alert(savedOk?'ギア構成を保存しました':'保存容量が不足しているか、ブラウザで保存が制限されています')}
   return <><PageHeader title="ギアシミュレーター" subtitle="最大57GPまでの構成を作成" /><div className="sim-grid">
     {(['head','body','feet'] as const).map((part,i)=><section className="panel" key={part}><h2>{['アタマ','フク','クツ'][i]}</h2><div className="gear-preview">{gear[i].icon}<strong>{loadout[part]}</strong></div><select value={loadout[part]} onChange={e=>setLoadout({...loadout,[part]:e.target.value})}>{gear.map(g=><option key={g.id}>{g.name}</option>)}</select></section>)}
     <section className="panel gp-panel"><h2>ギアパワー合計</h2><div className="gp-ring" style={{'--gp':`${gp/57*100}%`} as React.CSSProperties}><strong>{gp}</strong><span>GP</span></div><p>メイン10GP × 3＋サブ3GP × 9 を目安に設定できます。</p><button className="primary" onClick={save}>構成を保存</button></section>
@@ -212,7 +211,7 @@ function Damage() {
 }
 function MyData() {
   const {favorites}=useFavorites()
-  const loadouts=JSON.parse(localStorage.getItem('gear-loadouts')||'[]')
+  const loadouts=readJson<Array<{id:number;text:string;gp:number}>>('gear-loadouts',[])
   const exportBackup=()=>{
     const keys=['favorites','gear-loadouts','theme']
     const data=Object.fromEntries(keys.map(key=>[key,localStorage.getItem(key)]))
@@ -229,7 +228,7 @@ function MyData() {
     reader.onload=()=>{
       try{
         const backup=JSON.parse(String(reader.result))
-        if(backup.app!=='Splatoon Utility'||backup.version!==1||typeof backup.data!=='object'||Array.isArray(backup.data)) throw new Error('形式が不正です')
+        if(!validateBackup(backup)) throw new Error('形式が不正です')
         for(const [key,value] of Object.entries(backup.data)){
           if(typeof value==='string') localStorage.setItem(key,value)
         }
