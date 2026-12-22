@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { HashRouter, NavLink, Route, Routes, useNavigate } from 'react-router-dom'
 import {
   Backpack, ChevronLeft, Dices, Heart, Home, Info, Layers3, Search,
@@ -6,6 +6,7 @@ import {
 } from 'lucide-react'
 import { calculateDamage, calculateGearPower } from './lib/calculations'
 import { readJson, validateBackup, writeJson } from './lib/storage'
+import { fetchExternalCatalog, readExternalCache, type ExternalDataStatus, type ExternalGear, type ExternalStage } from './lib/externalData'
 import './App.css'
 
 type Item = { id: string; name: string; type: string; sub?: string; special?: string; brand?: string; rarity?: number; icon: string; color: string }
@@ -36,6 +37,51 @@ const specials: Item[] = [
   { id:'special1', name:'ウルトラショット', type:'スペシャル', icon:'✨', color:'#a87aef' },
   { id:'special2', name:'カニタンク', type:'スペシャル', icon:'🦀', color:'#f0b33d' },
 ]
+
+function useExternalCatalog() {
+  const cached = readExternalCache()
+  const [externalGear,setExternalGear] = useState<ExternalGear[]>(cached?.gear ?? [])
+  const [externalStages,setExternalStages] = useState<ExternalStage[]>(cached?.stages ?? [])
+  const [status,setStatus] = useState<ExternalDataStatus>(cached
+    ? { state:'cached', updatedAt:cached.updatedAt, message:'保存済みデータを使用中' }
+    : { state:'idle', message:'外部データ未取得' })
+
+  const refresh = async () => {
+    setStatus({ state:'loading', updatedAt:status.updatedAt, message:'データを取得中...' })
+    const controller = new AbortController()
+    try {
+      const result = await fetchExternalCatalog(controller.signal)
+      setExternalGear(result.gear)
+      setExternalStages(result.stages)
+      setStatus({ state:'updated', updatedAt:result.updatedAt, message:'最新データを取得しました' })
+    } catch (error) {
+      const fallback = readExternalCache()
+      setStatus({
+        state:'error',
+        updatedAt:fallback?.updatedAt,
+        message:error instanceof Error ? error.message : 'データ取得に失敗しました',
+      })
+    }
+  }
+
+  useEffect(() => {
+    const controller = new AbortController()
+    void fetchExternalCatalog(controller.signal).then(result => {
+      setExternalGear(result.gear)
+      setExternalStages(result.stages)
+      setStatus({ state:'updated', updatedAt:result.updatedAt, message:'最新データを取得しました' })
+    }).catch(error => {
+      setStatus({
+        state:'error',
+        updatedAt:readExternalCache()?.updatedAt,
+        message:error instanceof Error ? error.message : 'データ取得に失敗しました',
+      })
+    })
+    return () => controller.abort()
+  }, [])
+
+  return { gear:externalGear, stages:externalStages, status, refresh }
+}
 
 function useFavorites() {
   const [favorites, setFavorites] = useState<string[]>(() => readJson<string[]>('favorites', []))
@@ -152,14 +198,18 @@ function WeaponCatalog() {
 function GearCatalog() {
   const [query,setQuery]=useState('')
   const {favorites,toggle}=useFavorites()
-  const filtered=gear.filter(g=>g.name.includes(query))
-  return <><PageHeader title="ギア図鑑" subtitle="ギアパーツ一覧" /><div className="toolbar"><label className="search-box"><Search /><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="ギア名で検索" /></label></div><ItemGrid items={filtered} favorites={favorites} onFavorite={toggle}/></>
+  const external=useExternalCatalog()
+  const gearItems=(external.gear.length ? external.gear : gear) as Item[]
+  const filtered=gearItems.filter(g=>g.name.includes(query))
+  return <><PageHeader title="ギア図鑑" subtitle="ギアパーツ一覧" /><div className="toolbar"><label className="search-box"><Search /><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="ギア名で検索" /></label></div><p className="data-status">{external.status.message}</p><ItemGrid items={filtered} favorites={favorites} onFavorite={toggle}/></>
 }
 function StageCatalog() {
   const [query,setQuery]=useState('')
   const {favorites,toggle}=useFavorites()
-  const filtered=stages.filter(s=>s.name.includes(query))
-  return <><PageHeader title="ステージ図鑑" subtitle="ステージと対応ルール" /><div className="toolbar"><label className="search-box"><Search /><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="ステージ名で検索" /></label></div><ItemGrid items={filtered} favorites={favorites} onFavorite={toggle}/></>
+  const external=useExternalCatalog()
+  const stageItems=(external.stages.length ? external.stages : stages) as Item[]
+  const filtered=stageItems.filter(s=>s.name.includes(query))
+  return <><PageHeader title="ステージ図鑑" subtitle="ステージと対応ルール" /><div className="toolbar"><label className="search-box"><Search /><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="ステージ名で検索" /></label></div><p className="data-status">{external.status.message}</p><ItemGrid items={filtered} favorites={favorites} onFavorite={toggle}/></>
 }
 function AbilityCatalog() {
   const [tab,setTab]=useState<'サブ'|'スペシャル'>('サブ')
@@ -250,10 +300,12 @@ function MyData() {
 }
 function SettingsPage() {
   const [theme,setTheme]=useState(localStorage.getItem('theme')||'light')
+  const external=useExternalCatalog()
   const apply=(v:string)=>{setTheme(v);localStorage.setItem('theme',v);document.documentElement.dataset.theme=v==='dark'?'dark':''}
   return <><PageHeader title="設定" subtitle="表示・データ・アプリ情報" /><div className="settings-list">
     <section><h2>テーマ</h2><div className="segmented"><button className={theme==='light'?'active':''} onClick={()=>apply('light')}>ライト</button><button className={theme==='dark'?'active':''} onClick={()=>apply('dark')}>ダーク</button></div></section>
     <section><h2>文字サイズ</h2><div className="segmented"><button>小</button><button className="active">標準</button><button>大</button></div></section>
+    <section><h2>データ更新</h2><p className="muted">{external.status.message}{external.status.updatedAt?`（${new Date(external.status.updatedAt).toLocaleString('ja-JP')}）`:''}</p><button className="secondary" onClick={()=>void external.refresh()} disabled={external.status.state==='loading'}>{external.status.state==='loading'?'取得中...':'手動でデータを更新'}</button></section>
     <section className="info-row"><div><Info/><span><strong>アプリ情報</strong><small>バージョン 0.1.0（開発版）</small></span></div><ChevronLeft className="feature-arrow"/></section>
   </div></>
 }

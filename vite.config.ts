@@ -9,6 +9,20 @@ export default defineConfig({
     react(),
     VitePWA({
       registerType: 'autoUpdate',
+      workbox: {
+        runtimeCaching: [
+          {
+            urlPattern: /^https:\/\/splatoon3\.ink\/data\/(gear|schedules)\.json$/,
+            handler: 'NetworkFirst',
+            options: {
+              cacheName: 'splatoon3-ink-data',
+              networkTimeoutSeconds: 8,
+              expiration: { maxEntries: 10, maxAgeSeconds: 60 * 60 },
+              cacheableResponse: { statuses: [0, 200] },
+            },
+          },
+        ],
+      },
       manifest: {
         name: 'Splatoon Utility',
         short_name: 'Utility',
